@@ -1,6 +1,8 @@
+import { loginApi, loginPhoneApi, registerApi } from "@/api/auth";
 import loginBg from "@/assets/imgs/bg_login_form.jpeg";
 import githubIcon from "@/assets/svg/github.svg";
-import { createFileRoute } from "@tanstack/react-router";
+import { useMutation } from "@tanstack/react-query";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 export const Route = createFileRoute("/login")({
@@ -9,6 +11,62 @@ export const Route = createFileRoute("/login")({
 
 function RouteComponent() {
   const [isLogin, setIsLogin] = useState(true);
+  const navigate = useNavigate();
+
+  const loginMutation = useMutation({
+    mutationFn: loginApi,
+    onSuccess: (data) => {
+      console.log(data);
+      navigate({ to: "/" });
+    },
+    onError: (error) => {
+      console.log(error);
+    },
+  });
+
+  const registerMutation = useMutation({
+    mutationFn: registerApi,
+    onSuccess: (data) => {
+      console.log(data);
+      navigate({ to: "/" });
+    },
+    onError: (error) => {
+      console.log(error);
+    },
+  });
+
+  const loginPhoneMutation = useMutation({
+    mutationFn: loginPhoneApi,
+    onSuccess: (data) => {
+      console.log(data);
+      navigate({ to: "/" });
+    },
+    onError: (error) => {
+      console.log(error);
+    },
+  });
+
+  const handleLogin = (formData: FormData) => {
+    loginMutation.mutate({
+      username: formData.get("username") as string,
+      password: formData.get("password") as string,
+    });
+  };
+
+  const handleRegister = (formData: FormData) => {
+    registerMutation.mutate({
+      username: formData.get("username") as string,
+      password: formData.get("password") as string,
+      confirmPassword: formData.get("confirmPassword") as string,
+    });
+  };
+
+  const handleLoginPhone = (formData: FormData) => {
+    loginPhoneMutation.mutate({
+      phone: formData.get("phone") as string,
+      code: formData.get("code") as string,
+    });
+  };
 
   const renderAccountLoginForm = ({
     showConfirmPassword = false,
@@ -24,11 +82,15 @@ function RouteComponent() {
           defaultChecked
         />
         <div className="tab-content bg-base-100 p-10 mt-10">
-          <form className="fieldset">
+          <form
+            className="fieldset"
+            action={isRegister ? handleRegister : handleLogin}
+          >
             <fieldset className="fieldset rounded-box w-xs p-4">
               <label className="label">用户名</label>
               <input
                 type="text"
+                name="username"
                 className="input validator"
                 placeholder="用户名"
                 minLength={6}
@@ -42,6 +104,7 @@ function RouteComponent() {
               <label className="label">密码</label>
               <input
                 type="password"
+                name="password"
                 className="input validator"
                 placeholder="密码"
                 minLength={6}
@@ -57,6 +120,7 @@ function RouteComponent() {
                   <label className="label">确认密码</label>
                   <input
                     type="password"
+                    name="confirmPassword"
                     className="input validator"
                     placeholder="确认密码"
                     minLength={6}
@@ -94,13 +158,14 @@ function RouteComponent() {
             aria-label="手机登录"
           />
           <div className="tab-content bg-base-100 p-10 mt-10">
-            <form className="fieldset">
+            <form className="fieldset" action={handleLoginPhone}>
               <fieldset className="fieldset rounded-box w-xs p-4">
                 <label className="label">手机号</label>
                 <label className="input validator">
                   +86
                   <input
                     type="text"
+                    name="phone"
                     placeholder="手机号"
                     pattern="1[3-9][0-9]{9}$"
                     required
@@ -112,6 +177,7 @@ function RouteComponent() {
                 <div className="join validator">
                   <input
                     type="text"
+                    name="code"
                     className="input join-item"
                     placeholder="验证码"
                     pattern="[0-9]{4}$"
