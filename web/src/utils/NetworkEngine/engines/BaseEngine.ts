@@ -1,5 +1,33 @@
-import { ApiError } from "../core/ApiError";
+import { type ApiError } from "../core/ApiError";
 import { type BaseConfig } from "../types/base";
+
+/**
+ * 判断是否为可递归合并的普通对象
+ * @param value 待判断的值
+ */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * 合并请求头，局部配置覆盖同名头
+ * @param baseHeaders 全局请求头
+ * @param localHeaders 局部请求头
+ */
+function mergeHeaders(
+  baseHeaders?: HeadersInit,
+  localHeaders?: HeadersInit,
+): Headers {
+  const headers = new Headers(baseHeaders);
+  if (localHeaders) {
+    new Headers(localHeaders).forEach((value, key) => {
+      headers.set(key, value);
+    });
+  }
+  return headers;
+}
 
 export abstract class BaseEngine<T extends BaseConfig = BaseConfig> {
   protected config: T;
@@ -8,6 +36,10 @@ export abstract class BaseEngine<T extends BaseConfig = BaseConfig> {
     this.config = config;
   }
 
+  /**
+   * 合并实例配置与单次请求配置
+   * @param local 局部配置
+   */
   protected mergeBaseConfig(local: Partial<T> = {}): T {
     return BaseEngine.mergeConfig(this.config, local) as T;
   }
@@ -36,9 +68,15 @@ export abstract class BaseEngine<T extends BaseConfig = BaseConfig> {
       }
       // 处理 baseUrl
       else if (isRoot && key === "baseUrl" && typeof val === "string") {
-        result.baseUrl = this.#mergeUrl(base.baseUrl, val);
+        result.baseUrl = this.joinUrl(base.baseUrl, val);
       }
-
+      // 处理请求头
+      else if (key === "headers" && val) {
+        result.headers = mergeHeaders(
+          (base as FetchHeadersConfig).headers,
+          val as HeadersInit,
+        );
+      }
       // 处理一些嵌套对象，比如 fetch、sse、ws 等
       else if (
         isRoot &&
@@ -57,18 +95,14 @@ export abstract class BaseEngine<T extends BaseConfig = BaseConfig> {
 
         result[key] = this.mergeConfig(baseForEngine, val);
       }
-
-      // 处理普通的嵌套对象比如 header 等
-      else if (
-        val &&
-        typeof val === "object" &&
-        !Array.isArray(val) &&
-        !(val instanceof AbortSignal) && // 保护AbortSignal不被合并
-        !(val instanceof FormData) // 保护FormData不被合并
-      ) {
-        result[key] = this.mergeConfig(base[key] as BaseConfig, val, false);
+      // 仅合并普通对象，Headers / FormData / Blob 等特殊对象直接覆盖
+      else if (isPlainObject(val)) {
+        result[key] = this.mergeConfig(
+          ((base as any)[key] as BaseConfig) || ({} as BaseConfig),
+          val as Partial<BaseConfig>,
+          false,
+        );
       }
-
       // 处理其他字段
       else {
         result[key] = val;
@@ -78,6 +112,36 @@ export abstract class BaseEngine<T extends BaseConfig = BaseConfig> {
     return result;
   }
 
+  /**
+   * 拼接基础地址与请求路径
+   * @param baseUrl 基础 URL
+   * @param localUrl 局部 URL 或请求路径
+   */
+  public static joinUrl(baseUrl: string = "", localUrl: string = ""): string {
+    if (!localUrl) return baseUrl;
+    if (!baseUrl) return localUrl;
+
+    // 如果 localUrl 是绝对路径，则直接返回 localUrl
+    if (localUrl.startsWith("http://") || localUrl.startsWith("https://")) {
+      return localUrl;
+    }
+
+    try {
+      const normalizedBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+      const normalizedLocal = localUrl.startsWith("/")
+        ? localUrl.slice(1)
+        : localUrl;
+      return new URL(normalizedLocal, normalizedBase).href;
+    } catch {
+      return `${baseUrl}${localUrl}`;
+    }
+  }
+
+  /**
+   * 合并 hooks 队列
+   * @param targetHooks 已有 hooks
+   * @param sourceHooks 新增 hooks
+   */
   static #mergeHooks(targetHooks: any, sourceHooks: any) {
     // 做下浅拷贝
     const merged = { ...targetHooks };
@@ -108,37 +172,24 @@ export abstract class BaseEngine<T extends BaseConfig = BaseConfig> {
     return merged;
   }
 
-  static #mergeUrl(baseUrl: string = "", localUrl: string = ""): string {
-    // 如果 baseUrl 为空，则直接返回 localUrl
-    if (!baseUrl) return localUrl;
-    if (!localUrl) return baseUrl;
-
-    // 如果 localUrl 是绝对路径，则直接返回 localUrl
-    if (localUrl.startsWith("http://") || localUrl.startsWith("https://")) {
-      return localUrl;
-    }
-
-    // 使用 url 进行拼装
-    try {
-      return new URL(localUrl, baseUrl).href;
-    } catch {
-      return baseUrl + localUrl;
-    }
-  }
-
   /**
    * 统一的全局处理错误
+   * @param err 请求错误
+   * @param config 本次请求配置，默认使用实例配置
    */
-  protected async handleError(err: ApiError<T>): Promise<void> {
-    const hooks = this.config.hooks?.onError;
-
-    // 做埋点日志
+  protected async handleError(
+    err: ApiError<T>,
+    config: T = this.config,
+  ): Promise<void> {
+    const hooks = config.hooks?.onError;
 
     return await this.runNotify(hooks, err);
   }
 
   /**
    * 通用的监听器方法，并行执行，没有返回值
+   * @param hooks 钩子函数数组
+   * @param args 传给钩子的参数
    */
   protected async runNotify(
     hooks: Array<(...args: any[]) => void | Promise<void>> | undefined,
@@ -172,13 +223,18 @@ export abstract class BaseEngine<T extends BaseConfig = BaseConfig> {
     for (const hook of hooks) {
       const nextResult = await hook(processed, ...args);
 
-      if (nextResult === undefined || nextResult === null) {
-        console.warn("[network-engine]hooks 返回值不能为 undefined 或 null");
-      } else {
+      if (nextResult !== undefined && nextResult !== null) {
         processed = nextResult;
       }
     }
 
     return processed as V;
   }
+}
+
+/**
+ * 带 headers 的配置，便于合并 RequestInit.headers
+ */
+interface FetchHeadersConfig {
+  headers?: HeadersInit;
 }

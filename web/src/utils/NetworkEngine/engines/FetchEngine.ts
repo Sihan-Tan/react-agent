@@ -1,4 +1,4 @@
-import FetchError from "../core/FetchError";
+import { FetchError } from "../core/FetchError";
 import { type FetchConfig } from "../types/fetch";
 import { BaseEngine } from "./BaseEngine";
 
@@ -25,7 +25,7 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
         combinedSignal,
       );
 
-      // 3. 处理响应数据，包含普通 http 响应和 stream 响应
+      // 3. 处理响应数据
       finalData = await this.#parseResponse<T>(response, mergedConfig);
       return finalData as T;
     } catch (error: any) {
@@ -40,7 +40,7 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
               error.data,
               mergedConfig,
             );
-      this.handleError(finalError);
+      await this.handleError(finalError, mergedConfig);
       throw finalError;
     } finally {
       if (timer) clearTimeout(timer);
@@ -49,12 +49,17 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
       await this.runNotify(
         mergedConfig.hooks?.onAllSettled,
         finalData,
-        finalError as unknown as FetchError,
+        finalError,
         mergedConfig,
       );
     }
   }
 
+  /**
+   * 准备超时控制与合并后的 AbortSignal
+   * @param url 请求路径
+   * @param config 请求配置
+   */
   #prepareContext(url: string, config: FetchConfig) {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -63,8 +68,12 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
       timer = setTimeout(() => {
         controller.abort(
           new FetchError(
-            `${config.baseUrl || ""}${url} request timeout after ${config.timeout}ms`,
+            `${BaseEngine.joinUrl(config.baseUrl, url)} request timeout after ${config.timeout}ms`,
             408,
+            undefined,
+            undefined,
+            config,
+            "TimeoutError",
           ),
         );
       }, config.timeout);
@@ -81,16 +90,111 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
     };
   }
 
+  /**
+   * 仅提取 Request 构造所需的 RequestInit 字段
+   * @param config 请求配置
+   * @param signal 合并后的取消信号
+   */
+  #createRequestInit(config: FetchConfig, signal: AbortSignal): RequestInit {
+    return {
+      method: config.method,
+      headers: config.headers,
+      body: config.body,
+      mode: config.mode,
+      credentials: config.credentials,
+      cache: config.cache,
+      redirect: config.redirect,
+      referrer: config.referrer,
+      referrerPolicy: config.referrerPolicy,
+      integrity: config.integrity,
+      keepalive: config.keepalive,
+      signal,
+    };
+  }
+
+  /**
+   * 判断 HTTP 状态码是否允许重试
+   * @param status HTTP 状态码
+   */
+  #shouldRetryStatus(status?: number): boolean {
+    return (
+      status === 408 ||
+      status === 429 ||
+      (status !== undefined && status >= 500)
+    );
+  }
+
+  /**
+   * 将取消或超时转换成 FetchError
+   * @param err 原始异常
+   * @param signal 取消信号
+   * @param config 请求配置
+   */
+  #toAbortError(err: any, signal: AbortSignal, config: FetchConfig): FetchError {
+    if (signal.reason instanceof FetchError) return signal.reason;
+    if (err instanceof FetchError) return err;
+
+    return new FetchError(
+      err?.message || "请求被取消了",
+      0, // 约定：0 表示请求未达到服务器或者被拦截取消了
+      err,
+      null,
+      config,
+      "AbortError",
+    );
+  }
+
+  /**
+   * 可被 AbortSignal 打断的重试等待
+   * @param ms 等待毫秒数
+   * @param signal 取消信号
+   * @param config 请求配置
+   */
+  #waitForRetry(
+    ms: number,
+    signal: AbortSignal,
+    config: FetchConfig,
+  ): Promise<void> {
+    if (ms <= 0) return Promise.resolve();
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+
+      /**
+       * 等待期间收到取消信号时立即结束
+       */
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(this.#toAbortError(signal.reason, signal, config));
+      };
+
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  /**
+   * 发送请求并按策略重试
+   * @param url 请求路径
+   * @param config 请求配置
+   * @param signal 取消信号
+   */
   async #sendWithRetry(
     url: string,
     config: FetchConfig,
     signal: AbortSignal,
   ): Promise<Response> {
-    // 构造 request 请求
-    let request = new Request(`${config.baseUrl || ""}${url}`, {
-      ...config,
-      signal,
-    });
+    let request = new Request(
+      BaseEngine.joinUrl(config.baseUrl, url),
+      this.#createRequestInit(config, signal),
+    );
 
     request = await this.runPipeline(
       config.hooks?.beforeRequest,
@@ -100,6 +204,7 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
 
     // 获取重试次数
     const retryCount = config.retry || 0;
+    const retryDelay = config.retryDelay ?? 1000;
 
     for (let i = 0; i <= retryCount; i++) {
       try {
@@ -123,19 +228,14 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
         // 1. 检查外部信号是否取消（超时或者手动 abort）
         // 如果信号已经触发了，那么就不再重试，抛出错误信息
         if (signal.aborted) {
-          if (err instanceof FetchError) throw err;
-
-          throw new FetchError(
-            err.message || "请求被取消了",
-            0, // 约定：0 表示请求未达到服务器或者被拦截取消了
-            err,
-            null,
-            config,
-          );
+          throw this.#toAbortError(err, signal, config);
         }
 
-        // 2. 如果达到最大的重试次数，统一包装并且抛出错误
-        if (i === retryCount) {
+        const retryable =
+          !(err instanceof FetchError) || this.#shouldRetryStatus(err.status);
+
+        // 2. 不可重试，或已经达到最大重试次数时直接抛出
+        if (!retryable || i === retryCount) {
           if (err instanceof FetchError) throw err;
 
           throw new FetchError(
@@ -148,10 +248,7 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
         }
 
         // 3. 决定重试：执行延迟和拦截器
-        console.warn(`第 ${i + 1} 次请求失败，准备重试...`, err.message);
-
-        // 延迟时间自定义，可以是 config 的参数
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await this.#waitForRetry(retryDelay, signal, config);
 
         // 执行重试逻辑
         request = await this.runPipeline(
@@ -164,15 +261,17 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
       }
     }
 
-    throw new Error("未知的重试错误");
+    throw new FetchError("未知的重试错误", -1, undefined, null, config);
   }
 
-  // 辅助方法，把业务逻辑抽离出来
+  /**
+   * 安全解析错误响应体
+   * @param res HTTP 响应
+   */
   async #safeParseError(res: Response) {
     try {
       return await res.clone().json();
-    } catch (error: any) {
-      console.error(error);
+    } catch {
       return await res
         .clone()
         .text()
@@ -180,6 +279,11 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
     }
   }
 
+  /**
+   * 解析成功响应
+   * @param response HTTP 响应
+   * @param config 请求配置
+   */
   async #parseResponse<T>(response: Response, config: FetchConfig): Promise<T> {
     // 运行响应拦截器
     const finalResponse = await this.runPipeline(
@@ -195,7 +299,19 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
     // 安全解析：首先获取文本，而非直接获取 json，避免直接调用 json()出现的空响应或者非 json 数据格式而导致的崩溃
     const text = await finalResponse.text();
     if (contentType.includes("application/json")) {
-      return (text ? JSON.parse(text) : null) as T;
+      if (!text) return null as T;
+
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        throw new FetchError(
+          "响应 JSON 解析失败",
+          finalResponse.status,
+          finalResponse,
+          text,
+          config,
+        );
+      }
     }
 
     return text as unknown as T;
@@ -203,8 +319,8 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
 
   /**
    * get 请求
-   * @param url
-   * @param config
+   * @param url 请求路径
+   * @param config 请求配置
    */
   async get<T>(url: string, config?: FetchConfig): Promise<T> {
     return this.#execute<T>(url, {
@@ -215,21 +331,23 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
 
   /**
    * post 请求
-   * @param url
-   * @param data
-   * @param config
+   * @param url 请求路径
+   * @param data 请求体
+   * @param config 请求配置
    */
   async post<T>(url: string, data?: any, config?: FetchConfig): Promise<T> {
     const isFormData = data instanceof FormData;
+    const headers = new Headers(config?.headers);
+
+    if (!isFormData && data !== undefined && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
 
     return this.#execute<T>(url, {
       ...config,
       method: "POST",
-      body: isFormData ? data : JSON.stringify(data),
-      headers: {
-        ...(isFormData ? {} : { "Content-type": "application/json" }),
-        ...config?.headers,
-      },
+      body: isFormData ? data : data === undefined ? undefined : JSON.stringify(data),
+      headers,
     } as FetchConfig);
   }
 }

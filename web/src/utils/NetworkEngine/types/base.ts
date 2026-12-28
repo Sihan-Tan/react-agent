@@ -1,4 +1,4 @@
-import { ApiError } from "../core/ApiError";
+import { type ApiError } from "../core/ApiError";
 import { type FetchConfig } from "./fetch";
 
 export interface BaseHooks {
