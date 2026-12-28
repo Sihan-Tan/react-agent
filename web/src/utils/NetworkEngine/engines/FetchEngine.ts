@@ -96,9 +96,21 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
    * @param signal 合并后的取消信号
    */
   #createRequestInit(config: FetchConfig, signal: AbortSignal): RequestInit {
+    const headers = new Headers(config.headers);
+
+    // FormData 必须让运行时自动生成 multipart boundary
+    if (config.body instanceof FormData) {
+      headers.delete("Content-Type");
+    } else if (
+      typeof config.body === "string" &&
+      !headers.has("Content-Type")
+    ) {
+      headers.set("Content-Type", "application/json");
+    }
+
     return {
       method: config.method,
-      headers: config.headers,
+      headers,
       body: config.body,
       mode: config.mode,
       credentials: config.credentials,
@@ -256,7 +268,7 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
           request,
           config,
           err,
-          retryCount,
+          i + 1,
         );
       }
     }
@@ -292,13 +304,28 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
       config,
     );
 
+    if (config.responseType === "blob") {
+      return (await finalResponse.blob()) as T;
+    }
+
+    if (config.responseType === "arrayBuffer") {
+      return (await finalResponse.arrayBuffer()) as T;
+    }
+
+    if (config.responseType === "text") {
+      return (await finalResponse.text()) as T;
+    }
+
     // 获取 content-type
     const contentType = finalResponse.headers.get("content-type") || "";
 
     // 解析普通的 http 请求
     // 安全解析：首先获取文本，而非直接获取 json，避免直接调用 json()出现的空响应或者非 json 数据格式而导致的崩溃
     const text = await finalResponse.text();
-    if (contentType.includes("application/json")) {
+    const shouldParseJson =
+      config.responseType === "json" || contentType.includes("application/json");
+
+    if (shouldParseJson) {
       if (!text) return null as T;
 
       try {
@@ -337,17 +364,15 @@ export class FetchEngine extends BaseEngine<FetchConfig> {
    */
   async post<T>(url: string, data?: any, config?: FetchConfig): Promise<T> {
     const isFormData = data instanceof FormData;
-    const headers = new Headers(config?.headers);
-
-    if (!isFormData && data !== undefined && !headers.has("Content-Type")) {
-      headers.set("Content-Type", "application/json");
-    }
 
     return this.#execute<T>(url, {
       ...config,
       method: "POST",
-      body: isFormData ? data : data === undefined ? undefined : JSON.stringify(data),
-      headers,
+      body: isFormData
+        ? data
+        : data === undefined
+          ? undefined
+          : JSON.stringify(data),
     } as FetchConfig);
   }
 }

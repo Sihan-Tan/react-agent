@@ -69,6 +69,19 @@ describe("BaseEngine.mergeConfig", () => {
     expect(headers.get("X-Local")).toBe("1");
   });
 
+  test("未传入局部 headers 时会复制 Headers，避免共享引用", () => {
+    const headers = new Headers({ Authorization: "Bearer a" });
+    const merged = BaseEngine.mergeConfig(
+      { headers } as FetchConfig,
+      { method: "GET" },
+    );
+
+    expect(merged.headers).toBeInstanceOf(Headers);
+    expect(merged.headers).not.toBe(headers);
+    (merged.headers as Headers).set("Authorization", "Bearer b");
+    expect(headers.get("Authorization")).toBe("Bearer a");
+  });
+
   test("FormData 与 Blob 直接覆盖，不会被拆成普通对象", () => {
     const formData = new FormData();
     formData.set("file", "a");
@@ -101,6 +114,12 @@ describe("FetchEngine 请求行为", () => {
     const data = await api.fetch.get<{ url: string }>("api/login");
 
     expect(data.url).toBe("http://example.com/api/login");
+  });
+
+  test("相对 baseUrl 与未带斜杠路径会正确拼接", () => {
+    expect(BaseEngine.joinUrl("/api", "login")).toBe("/api/login");
+    expect(BaseEngine.joinUrl("/api", "/login")).toBe("/api/login");
+    expect(BaseEngine.joinUrl("/api/", "login")).toBe("/api/login");
   });
 
   test("post 能保留 Headers 实例中的自定义请求头", async () => {
@@ -265,5 +284,106 @@ describe("FetchEngine 请求行为", () => {
 
     await api.fetch.get("http://example.com/ok");
     expect(settledError).toBeNull();
+  });
+
+  test("FormData 上传不会被全局 JSON Content-Type 覆盖", async () => {
+    mockFetch(async (input, init) => {
+      const request = toRequest(input, init);
+      return new Response(
+        JSON.stringify({
+          contentType: request.headers.get("content-type"),
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+
+    const form = new FormData();
+    form.set("file", "abc");
+    const api = NetworkEngine({
+      baseUrl: "http://example.com",
+      fetch: { headers: { "Content-Type": "application/json" } },
+    });
+    const data = await api.fetch.post<{ contentType: string | null }>(
+      "/upload",
+      form,
+    );
+
+    expect(data.contentType).toContain("multipart/form-data");
+  });
+
+  test("工厂方法可直接接收 retry 与 headers", async () => {
+    mockFetch(async (input, init) => {
+      const request = toRequest(input, init);
+      return new Response(
+        JSON.stringify({ token: request.headers.get("Authorization") }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+
+    const api = NetworkEngine({
+      baseUrl: "http://example.com",
+      retry: 1,
+      headers: { Authorization: "Bearer factory" },
+    });
+    const data = await api.fetch.get<{ token: string | null }>("/me");
+
+    expect(data.token).toBe("Bearer factory");
+  });
+
+  test("可按 responseType 解析 blob", async () => {
+    mockFetch(async () => {
+      return new Response("hello-blob", {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+      });
+    });
+
+    const api = NetworkEngine({});
+    const data = await api.fetch.get<Blob>("http://example.com/file", {
+      responseType: "blob",
+    });
+
+    expect(data).toBeInstanceOf(Blob);
+    expect(await data.text()).toBe("hello-blob");
+  });
+
+  test("beforeRetry 收到的是当前重试序号", async () => {
+    const attempts: number[] = [];
+    let calls = 0;
+    mockFetch(async () => {
+      calls += 1;
+      if (calls < 3) {
+        return new Response("err", { status: 500, statusText: "ERR" });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const api = NetworkEngine({
+      retry: 2,
+      retryDelay: 1,
+      hooks: {
+        beforeRetry: [
+          (req, _config, _error, retryCount) => {
+            attempts.push(retryCount);
+            return req;
+          },
+        ],
+      },
+    } as FetchConfig);
+
+    const data = await api.fetch.get<{ ok: boolean }>(
+      "http://example.com/retry-hook",
+    );
+    expect(data.ok).toBe(true);
+    expect(attempts).toEqual([1, 2]);
   });
 });

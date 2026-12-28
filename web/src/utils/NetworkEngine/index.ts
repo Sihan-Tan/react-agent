@@ -2,24 +2,27 @@ import { ApiError, type ErrorType } from "./core/ApiError";
 import { FetchError } from "./core/FetchError";
 import { BaseEngine } from "./engines/BaseEngine";
 import { FetchEngine } from "./engines/FetchEngine";
-import { type BaseConfig } from "./types/base";
+import { type NetworkEngineConfig } from "./types/base";
 import { type FetchConfig } from "./types/fetch";
 
 /**
  * 网络请求入口，负责根据配置创建 fetch 引擎
  */
 class NetworkHub {
-  #config: BaseConfig;
+  #config: NetworkEngineConfig;
   fetch: FetchEngine;
 
   /**
    * @param config 全局请求配置
    */
-  constructor(config: BaseConfig) {
+  constructor(config: NetworkEngineConfig) {
     this.#config = config;
 
     this.fetch = new FetchEngine(
-      BaseEngine.mergeConfig(config, config.fetch || {}) as FetchConfig,
+      BaseEngine.mergeConfig(
+        config as FetchConfig,
+        config.fetch || {},
+      ) as FetchConfig,
     );
   }
 
@@ -27,8 +30,11 @@ class NetworkHub {
    * 基于当前配置派生新的请求实例
    * @param subConfig 局部配置
    */
-  extend(subConfig: Partial<BaseConfig>): NetworkHub {
-    const newConfig = BaseEngine.mergeConfig(this.#config, subConfig);
+  extend(subConfig: Partial<NetworkEngineConfig>): NetworkHub {
+    const newConfig = BaseEngine.mergeConfig(
+      this.#config as FetchConfig,
+      subConfig as Partial<FetchConfig>,
+    );
     return new NetworkHub(newConfig);
   }
 }
@@ -37,10 +43,12 @@ class NetworkHub {
  * 创建网络请求实例
  * @param config 全局请求配置
  */
-const NetworkEngine = (config: BaseConfig) => {
+const NetworkEngine = (config: NetworkEngineConfig) => {
   return new NetworkHub(config);
 };
 
 export default NetworkEngine;
 
 export { ApiError, type ErrorType, FetchError };
+export type { NetworkEngineConfig } from "./types/base";
+export type { FetchConfig, FetchResponseType } from "./types/fetch";

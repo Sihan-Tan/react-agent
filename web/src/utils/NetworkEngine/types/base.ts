@@ -20,3 +20,9 @@ export interface BaseConfig {
 
   fetch?: Partial<FetchConfig>;
 }
+
+/**
+ * NetworkEngine 工厂配置，允许直接传入 fetch 常用字段
+ */
+export type NetworkEngineConfig = BaseConfig &
+  Partial<Omit<FetchConfig, keyof BaseConfig>>;

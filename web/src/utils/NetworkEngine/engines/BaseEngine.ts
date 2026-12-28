@@ -56,8 +56,11 @@ export abstract class BaseEngine<T extends BaseConfig = BaseConfig> {
     local: Partial<T> = {},
     isRoot: boolean = true,
   ): T {
-    // 做下浅拷贝
+    // 做下浅拷贝，并复制 headers，避免共享同一份引用
     const result = { ...base } as any;
+    if ((base as FetchHeadersConfig).headers) {
+      result.headers = new Headers((base as FetchHeadersConfig).headers);
+    }
 
     for (const key in local) {
       const val = local[key];
@@ -126,15 +129,32 @@ export abstract class BaseEngine<T extends BaseConfig = BaseConfig> {
       return localUrl;
     }
 
-    try {
-      const normalizedBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
-      const normalizedLocal = localUrl.startsWith("/")
-        ? localUrl.slice(1)
-        : localUrl;
-      return new URL(normalizedLocal, normalizedBase).href;
-    } catch {
+    const isAbsoluteBase =
+      baseUrl.startsWith("http://") || baseUrl.startsWith("https://");
+
+    if (isAbsoluteBase) {
+      try {
+        const normalizedBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+        const normalizedLocal = localUrl.startsWith("/")
+          ? localUrl.slice(1)
+          : localUrl;
+        return new URL(normalizedLocal, normalizedBase).href;
+      } catch {
+        // 绝对地址解析失败时，继续走相对路径拼接
+      }
+    }
+
+    if (localUrl.startsWith("?") || localUrl.startsWith("#")) {
       return `${baseUrl}${localUrl}`;
     }
+
+    const normalizedBase = baseUrl.endsWith("/")
+      ? baseUrl.slice(0, -1)
+      : baseUrl;
+    const normalizedLocal = localUrl.startsWith("/")
+      ? localUrl
+      : `/${localUrl}`;
+    return `${normalizedBase}${normalizedLocal}`;
   }
 
   /**
