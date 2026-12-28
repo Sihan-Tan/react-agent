@@ -1,5 +1,5 @@
-import type { ApiError } from "../core/apiError";
-import type { BaseConfig } from "./base";
+import { ApiError } from "../core/ApiError";
+import { type BaseConfig } from "./base";
 
 export interface FetchConfig extends BaseConfig, RequestInit {
   retry?: number; // 重试次数

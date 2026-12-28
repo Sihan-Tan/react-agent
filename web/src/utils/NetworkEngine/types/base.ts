@@ -1,5 +1,5 @@
-import type { ApiError } from "../core/apiError";
-import type { FetchConfig } from "./fetch";
+import { ApiError } from "../core/ApiError";
+import { type FetchConfig } from "./fetch";
 
 export interface BaseHooks {
   beforeRequest?: Array<(req: any, config: BaseConfig) => any | Promise<any>>;
@@ -14,9 +14,9 @@ export interface BaseHooks {
 }
 
 export interface BaseConfig {
-  baseUrl: string;
-  timeout: number;
-
+  baseUrl?: string; // 基础 URL
+  timeout?: number; // 超时时间（毫秒）
   hooks?: BaseHooks;
+
   fetch?: Partial<FetchConfig>;
 }
