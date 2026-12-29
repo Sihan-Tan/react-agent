@@ -93,11 +93,11 @@ function RouteComponent() {
                 name="username"
                 className="input validator"
                 placeholder="用户名"
-                minLength={6}
+                minLength={5}
                 maxLength={16}
-                pattern="[a-zA-Z0-9@\-]{6,16}$"
+                pattern="[a-zA-Z0-9@\-]{5,16}$"
                 required
-                title="请输入6-16位用户名"
+                title="请输入5-16位用户名"
               />
               <p className="hidden validator-hint ">请输入用户名</p>
 
