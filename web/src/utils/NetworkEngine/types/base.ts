@@ -11,6 +11,9 @@ export interface BaseHooks {
       config: BaseConfig,
     ) => void | Promise<void>
   >;
+  afterResponse?: Array<
+    (res: Response, config: BaseConfig) => Response | Promise<Response>
+  >;
 }
 
 export interface BaseConfig {

@@ -1,55 +1,70 @@
-import { loginApi, loginPhoneApi, registerApi } from "@/api/auth";
+import { loginApi, loginPhoneApi, registerApi, type AuthUser } from "@/api/auth";
 import loginBg from "@/assets/imgs/bg_login_form.jpeg";
 import githubIcon from "@/assets/svg/github.svg";
 import { toast } from "@/components/toast";
+import { useAuthStore } from "@/zustand/auth";
 import { useMutation } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 export const Route = createFileRoute("/login")({
+  /**
+   * 已登录用户访问登录页时回到首页
+   */
+  beforeLoad: () => {
+    if (useAuthStore.getState().token) {
+      throw redirect({ to: "/" });
+    }
+  },
   component: RouteComponent,
 });
 
 function RouteComponent() {
   const [isLogin, setIsLogin] = useState(true);
+  const setAuth = useAuthStore((state) => state.setAuth);
   const navigate = useNavigate();
+
+  /**
+   * 登录或注册成功后写入登录态并进入首页
+   * @param user 登录用户信息
+   * @param successMessage 成功提示
+   */
+  const enterApp = (user: AuthUser, successMessage: string) => {
+    if (!user?.id || !user?.token) {
+      toast.show({ type: "error", message: "认证失败，请稍后重试" });
+      return;
+    }
+
+    setAuth(user);
+    toast.show({ type: "success", message: successMessage });
+    navigate({ to: "/" });
+  };
 
   const loginMutation = useMutation({
     mutationFn: loginApi,
     onSuccess: (data) => {
-      console.log(data);
-      toast.show({ type: "success", message: "登录成功" });
-      navigate({ to: "/" });
-    },
-    onError: (error) => {
-      console.log(error);
+      enterApp(data, "登录成功");
     },
   });
 
   const registerMutation = useMutation({
     mutationFn: registerApi,
     onSuccess: (data) => {
-      console.log(data);
-      toast.show({ type: "success", message: "注册成功" });
-      navigate({ to: "/" });
-    },
-    onError: (error) => {
-      console.log(error);
+      enterApp(data, "注册成功");
     },
   });
 
   const loginPhoneMutation = useMutation({
     mutationFn: loginPhoneApi,
     onSuccess: (data) => {
-      console.log(data);
-      toast.show({ type: "success", message: "登录成功" });
-      navigate({ to: "/" });
-    },
-    onError: (error) => {
-      console.log(error);
+      enterApp(data, "登录成功");
     },
   });
 
+  /**
+   * 提交账号登录
+   * @param formData 表单数据
+   */
   const handleLogin = (formData: FormData) => {
     loginMutation.mutate({
       username: formData.get("username") as string,
@@ -57,14 +72,30 @@ function RouteComponent() {
     });
   };
 
+  /**
+   * 提交账号注册，两次密码不一致时直接提示
+   * @param formData 表单数据
+   */
   const handleRegister = (formData: FormData) => {
+    const password = formData.get("password") as string;
+    const confirmPassword = formData.get("confirmPassword") as string;
+
+    if (password !== confirmPassword) {
+      toast.show({ type: "error", message: "两次输入的密码不一致" });
+      return;
+    }
+
     registerMutation.mutate({
       username: formData.get("username") as string,
-      password: formData.get("password") as string,
-      confirmPassword: formData.get("confirmPassword") as string,
+      password,
+      confirmPassword,
     });
   };
 
+  /**
+   * 提交手机号登录
+   * @param formData 表单数据
+   */
   const handleLoginPhone = (formData: FormData) => {
     loginPhoneMutation.mutate({
       phone: formData.get("phone") as string,
