@@ -1,6 +1,7 @@
 import { loginApi, loginPhoneApi, registerApi } from "@/api/auth";
 import loginBg from "@/assets/imgs/bg_login_form.jpeg";
 import githubIcon from "@/assets/svg/github.svg";
+import { toast } from "@/components/toast";
 import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -17,6 +18,7 @@ function RouteComponent() {
     mutationFn: loginApi,
     onSuccess: (data) => {
       console.log(data);
+      toast.show({ type: "success", message: "登录成功" });
       navigate({ to: "/" });
     },
     onError: (error) => {
@@ -28,6 +30,7 @@ function RouteComponent() {
     mutationFn: registerApi,
     onSuccess: (data) => {
       console.log(data);
+      toast.show({ type: "success", message: "注册成功" });
       navigate({ to: "/" });
     },
     onError: (error) => {
@@ -39,6 +42,7 @@ function RouteComponent() {
     mutationFn: loginPhoneApi,
     onSuccess: (data) => {
       console.log(data);
+      toast.show({ type: "success", message: "登录成功" });
       navigate({ to: "/" });
     },
     onError: (error) => {

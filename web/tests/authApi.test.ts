@@ -60,17 +60,14 @@ describe("auth api", () => {
     });
   });
 
-  test("loginApi 成功时弹出成功 toast", async () => {
+  test("loginApi 成功时不在接口层弹出 toast", async () => {
     mockJsonFetch();
     const show = mock(() => "toast-success");
     toast.show = show;
 
     await loginApi({ username: "tester", password: "123456" });
 
-    expect(show).toHaveBeenCalledWith({
-      type: "success",
-      message: "登录成功",
-    });
+    expect(show).not.toHaveBeenCalled();
   });
 
   test("loginApi 失败时弹出失败 toast 并继续抛错", async () => {
@@ -114,7 +111,7 @@ describe("auth api", () => {
     });
   });
 
-  test("registerApi 成功时弹出注册成功 toast", async () => {
+  test("registerApi 成功时不在接口层弹出 toast", async () => {
     mockJsonFetch();
     const show = mock(() => "toast-success");
     toast.show = show;
@@ -125,10 +122,7 @@ describe("auth api", () => {
       confirmPassword: "123456",
     });
 
-    expect(show).toHaveBeenCalledWith({
-      type: "success",
-      message: "注册成功",
-    });
+    expect(show).not.toHaveBeenCalled();
   });
 
   test("loginPhoneApi 通过 NetworkEngine 发送手机登录请求", async () => {
@@ -145,7 +139,7 @@ describe("auth api", () => {
     });
   });
 
-  test("loginPhoneApi 失败且没有业务文案时使用默认失败提示", async () => {
+  test("loginPhoneApi 失败且没有业务文案时由请求钩子弹出默认失败提示", async () => {
     globalThis.fetch = mock(async () => {
       return new Response("fail", {
         status: 500,
@@ -162,7 +156,7 @@ describe("auth api", () => {
 
     expect(show).toHaveBeenCalledWith({
       type: "error",
-      message: "登录失败，请稍后重试",
+      message: "操作失败，请稍后重试",
     });
   });
 });
